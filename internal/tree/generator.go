@@ -35,6 +35,7 @@ type Config struct {
 	Depth     int
 	Ignore    *Matcher
 	Fence     bool
+	ASCII     bool
 	Format    Format
 	GitIgnore bool
 }
@@ -98,9 +99,14 @@ func Generate(cfg Config) (Result, error) {
 		builder.WriteString("```text\n")
 	}
 
+	style := connectors{branch: "├── ", last: "└── ", vertical: "│   "}
+	if cfg.ASCII {
+		style = connectors{branch: "|-- ", last: "`-- ", vertical: "|   "}
+	}
+
 	builder.WriteString(rootName(abs) + "\n")
 	for i, child := range rootNode.Children {
-		render(&builder, child, "", i == len(rootNode.Children)-1)
+		style.render(&builder, child, "", i == len(rootNode.Children)-1)
 	}
 
 	if cfg.Fence {
@@ -218,10 +224,14 @@ func sortNodes(nodes []*Node) {
 	})
 }
 
-func render(builder *strings.Builder, node *Node, prefix string, isLast bool) {
-	connector := "├── "
+type connectors struct {
+	branch, last, vertical string
+}
+
+func (c connectors) render(builder *strings.Builder, node *Node, prefix string, isLast bool) {
+	connector := c.branch
 	if isLast {
-		connector = "└── "
+		connector = c.last
 	}
 
 	builder.WriteString(prefix + connector + node.Name)
@@ -237,11 +247,11 @@ func render(builder *strings.Builder, node *Node, prefix string, isLast bool) {
 	if isLast {
 		newPrefix += "    "
 	} else {
-		newPrefix += "│   "
+		newPrefix += c.vertical
 	}
 
 	for i, child := range node.Children {
-		render(builder, child, newPrefix, i == len(node.Children)-1)
+		c.render(builder, child, newPrefix, i == len(node.Children)-1)
 	}
 }
 

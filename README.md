@@ -79,6 +79,14 @@ Skip everything your `.gitignore` already skips:
 treegen --gitignore
 ```
 
+Use ASCII connectors instead of box-drawing characters in terminals that don't display them correctly:
+
+```bash
+treegen --ascii
+```
+
+Only the connectors change. File and directory names stay intact, and JSON and YAML ignore `--ascii`.
+
 Emit machine-readable output:
 
 ```bash
@@ -147,6 +155,7 @@ ignore:
   - "*.log"
 gitignore: true
 format: text
+ascii: false
 fence: false
 clipboard: true
 ```
@@ -165,6 +174,7 @@ treegen searches upward from the target directory for `.treegenrc`, `.treegenrc.
 | `--ignore`         | Comma-separated names or globs to ignore, added to the defaults |
 | `--gitignore`      | Also skip anything the repository's `.gitignore` files skip |
 | `-f, --format`     | Output format: `text`, `json` or `yaml`                  |
+| `--ascii`          | Use ASCII connectors in text output                      |
 | `-o, --output`     | Write the tree to a file instead of the clipboard        |
 | `--fence`          | Wrap text output in a markdown code fence                |
 | `--no-clipboard`   | Print the tree without copying it                        |

@@ -15,6 +15,7 @@ func run(t *testing.T, args ...string) (string, string, error) {
 	ignore = ""
 	output = ""
 	format = "text"
+	ascii = false
 	fence = false
 	noClipboard = false
 	quiet = false
@@ -23,7 +24,7 @@ func run(t *testing.T, args ...string) (string, string, error) {
 	noConfig = false
 
 	rootCmd.SetArgs(nil)
-	for _, name := range []string{"depth", "ignore", "output", "format", "fence", "gitignore", "no-clipboard", "quiet", "config", "no-config"} {
+	for _, name := range []string{"depth", "ignore", "output", "format", "ascii", "fence", "gitignore", "no-clipboard", "quiet", "config", "no-config"} {
 		if flag := rootCmd.Flags().Lookup(name); flag != nil {
 			flag.Changed = false
 		}
@@ -186,6 +187,70 @@ func TestFormatFlag(t *testing.T) {
 
 	if _, _, err := run(t, root, "--no-clipboard", "--format", "toml"); err == nil {
 		t.Error("expected an error for an unknown format")
+	}
+}
+
+func TestASCIIRoundTrip(t *testing.T) {
+	root := fixture(t)
+	name := filepath.Base(root)
+	text, _, err := run(t, root, "--no-config", "--no-clipboard", "--quiet", "--ascii")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := name + "\n|-- cmd\n|   `-- root.go\n|-- dist\n|   `-- bundle.js\n`-- main.go\n"
+	if text != want {
+		t.Fatalf("got:\n%swant:\n%s", text, want)
+	}
+
+	dest := t.TempDir()
+	if _, _, err := runNew(t, text, "-", "--into", dest); err != nil {
+		t.Fatal(err)
+	}
+	again, _, err := run(t, filepath.Join(dest, name), "--no-config", "--no-clipboard", "--quiet", "--ascii")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != text {
+		t.Errorf("tree changed after treegen new:\n%s", again)
+	}
+}
+
+func TestASCIIConfigAndOverride(t *testing.T) {
+	root := fixture(t)
+	if err := os.WriteFile(filepath.Join(root, ".treegenrc"), []byte("ascii: true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	text, _, err := run(t, root, "--no-clipboard", "--quiet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "|-- cmd\n|   `-- root.go\n") {
+		t.Errorf("expected ASCII connectors from config:\n%s", text)
+	}
+	text, _, err = run(t, root, "--no-clipboard", "--quiet", "--ascii=false")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "├── cmd\n│   └── root.go\n") {
+		t.Errorf("--ascii=false should override config:\n%s", text)
+	}
+}
+
+func TestASCIIDoesNotChangeStructuredOutput(t *testing.T) {
+	root := fixture(t)
+	for _, format := range []string{"json", "yaml"} {
+		args := []string{root, "--no-config", "--no-clipboard", "--quiet", "--format", format}
+		want, _, err := run(t, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := run(t, append(args, "--ascii")...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("--ascii changed %s output:\n%s", format, got)
+		}
 	}
 }
 

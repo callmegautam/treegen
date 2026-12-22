@@ -20,6 +20,7 @@ type Config struct {
 	Ignore    []string `yaml:"ignore,omitempty"`
 	GitIgnore *bool    `yaml:"gitignore,omitempty"`
 	Format    *string  `yaml:"format,omitempty"`
+	ASCII     *bool    `yaml:"ascii,omitempty"`
 	Fence     *bool    `yaml:"fence,omitempty"`
 	Clipboard *bool    `yaml:"clipboard,omitempty"`
 
@@ -91,6 +92,9 @@ gitignore: true
 
 # text, json or yaml.
 format: text
+
+# Use ASCII connectors in text output.
+ascii: false
 
 # Wrap text output in a markdown code fence.
 fence: false

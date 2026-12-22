@@ -25,6 +25,7 @@ var (
 	ignore       string
 	output       string
 	format       string
+	ascii        bool
 	fence        bool
 	noClipboard  bool
 	quiet        bool
@@ -68,6 +69,7 @@ var rootCmd = &cobra.Command{
 			Root:      root,
 			Depth:     settings.depth,
 			Ignore:    matcher,
+			ASCII:     settings.ascii,
 			Fence:     settings.fence,
 			Format:    parsedFormat,
 			GitIgnore: settings.gitignore,
@@ -116,6 +118,7 @@ type settings struct {
 	depth     int
 	ignore    string
 	format    string
+	ascii     bool
 	fence     bool
 	gitignore bool
 	clipboard bool
@@ -126,6 +129,7 @@ func resolve(cmd *cobra.Command, root string) (settings, error) {
 		depth:     depth,
 		ignore:    ignore,
 		format:    format,
+		ascii:     ascii,
 		fence:     fence,
 		gitignore: useGitIgnore,
 		clipboard: !noClipboard,
@@ -165,6 +169,9 @@ func resolve(cmd *cobra.Command, root string) (settings, error) {
 	if file.Format != nil && !flags.Changed("format") {
 		s.format = *file.Format
 	}
+	if file.ASCII != nil && !flags.Changed("ascii") {
+		s.ascii = *file.ASCII
+	}
 	if file.Fence != nil && !flags.Changed("fence") {
 		s.fence = *file.Fence
 	}
@@ -190,6 +197,7 @@ func init() {
 	rootCmd.Flags().StringVar(&ignore, "ignore", "", "Comma-separated names or globs to ignore, in addition to the defaults")
 	rootCmd.Flags().StringVarP(&output, "output", "o", "", "Write the tree to a file instead of the clipboard")
 	rootCmd.Flags().StringVarP(&format, "format", "f", "text", "Output format: text, json or yaml")
+	rootCmd.Flags().BoolVar(&ascii, "ascii", false, "Use ASCII connectors in text output")
 	rootCmd.Flags().BoolVar(&fence, "fence", false, "Wrap the output in a markdown code fence")
 	rootCmd.Flags().BoolVar(&useGitIgnore, "gitignore", false, "Also skip anything the repository's .gitignore files skip")
 	rootCmd.Flags().BoolVar(&noClipboard, "no-clipboard", false, "Print the tree without copying it")
