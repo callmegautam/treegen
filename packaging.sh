@@ -42,7 +42,6 @@ cat >"${OUT}/treegen.rb" <<FORMULA
 class Treegen < Formula
   desc "${DESCRIPTION}"
   homepage "${HOMEPAGE}"
-  version "${version}"
   license "MIT"
 
   on_macos do
