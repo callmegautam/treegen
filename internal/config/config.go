@@ -23,6 +23,17 @@ type Config struct {
 	Fence     *bool    `yaml:"fence,omitempty"`
 	Clipboard *bool    `yaml:"clipboard,omitempty"`
 
+	IgnoreFile *string  `yaml:"ignore-file,omitempty"`
+	Include    []string `yaml:"include,omitempty"`
+	Hidden     *bool    `yaml:"hidden,omitempty"`
+	Sort       *string  `yaml:"sort,omitempty"`
+	DirsFirst  *bool    `yaml:"dirs-first,omitempty"`
+	ASCII      *bool    `yaml:"ascii,omitempty"`
+	Size       *bool    `yaml:"size,omitempty"`
+	Summary    *bool    `yaml:"summary,omitempty"`
+	Inject     *string  `yaml:"inject,omitempty"`
+	Check      *bool    `yaml:"check,omitempty"`
+
 	Path string `yaml:"-"`
 }
 
@@ -97,6 +108,18 @@ fence: false
 
 # Copy the result to the clipboard.
 clipboard: true
+
+# Uncomment what you need. Paths are relative to this file.
+# ignore-file: .treegenignore
+# include: ["*.go", "*.md"]
+# hidden: false
+# sort: name # name, ext, mtime or size
+# dirs-first: false
+# ascii: true
+# size: true
+# summary: true
+# inject: README.md
+# check: true
 `
 
 func Write(path string) error {

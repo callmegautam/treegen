@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -31,6 +32,8 @@ type Options struct {
 
 var connectors = []string{"├── ", "└── ", "├──", "└──", "|-- ", "`-- ", "+-- ", "|--", "`--", "+--"}
 
+var sizeSuffix = regexp.MustCompile(` \((\d+B|\d+(\.\d)?[KMGTPE])\)$`)
+
 var ErrEmpty = errors.New("no entries found in the input")
 
 func Parse(r io.Reader) ([]Entry, error) {
@@ -44,6 +47,9 @@ func Parse(r io.Reader) ([]Entry, error) {
 	}
 
 	var lines []parsed
+	// Sizes are only stripped when the root line carries one, so that a real
+	// name such as "backup (2B)" survives in an ordinary tree.
+	hasSizes := false
 
 	for scanner.Scan() {
 		raw := scanner.Text()
@@ -56,6 +62,13 @@ func Parse(r io.Reader) ([]Entry, error) {
 		depth, name, ok := split(raw)
 		if !ok {
 			continue
+		}
+
+		if depth == 0 && sizeSuffix.MatchString(name) {
+			hasSizes = true
+		}
+		if hasSizes {
+			name = sizeSuffix.ReplaceAllString(name, "")
 		}
 
 		name, dir := clean(name)

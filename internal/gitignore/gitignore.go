@@ -26,6 +26,9 @@ type Set struct {
 type Stack struct {
 	sets []*Set
 	dirs []string
+
+	override    *Set
+	overrideDir string
 }
 
 func Parse(r io.Reader) (*Set, error) {
@@ -102,10 +105,20 @@ func (st *Stack) PushDir(dir string) error {
 	return nil
 }
 
+// Override adds patterns rooted at dir that win over every pushed set, including
+// ones pushed later from deeper directories.
+func (st *Stack) Override(dir string, set *Set) {
+	st.override = set
+	st.overrideDir = filepath.Clean(dir)
+}
+
 func (st *Stack) Clone() *Stack {
 	out := &Stack{
 		sets: make([]*Set, len(st.sets)),
 		dirs: make([]string, len(st.dirs)),
+
+		override:    st.override,
+		overrideDir: st.overrideDir,
 	}
 	copy(out.sets, st.sets)
 	copy(out.dirs, st.dirs)
@@ -113,12 +126,15 @@ func (st *Stack) Clone() *Stack {
 }
 
 func (st *Stack) Ignored(path string, isDir bool) bool {
-	if st == nil || len(st.sets) == 0 {
+	if st == nil || (len(st.sets) == 0 && st.override.Empty()) {
 		return false
 	}
 
 	path = filepath.Clean(path)
-	base := st.dirs[0]
+	base := st.overrideDir
+	if st.override.Empty() {
+		base = st.dirs[0]
+	}
 
 	rel, err := filepath.Rel(base, path)
 	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
@@ -148,6 +164,15 @@ func (st *Stack) matchOne(path string, isDir bool) bool {
 
 		if result, matched := st.sets[i].match(filepath.ToSlash(rel), isDir); matched {
 			ignored = result
+		}
+	}
+
+	if !st.override.Empty() {
+		rel, err := filepath.Rel(st.overrideDir, path)
+		if err == nil {
+			if result, matched := st.override.match(filepath.ToSlash(rel), isDir); matched {
+				ignored = result
+			}
 		}
 	}
 

@@ -9,9 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/callmegautam/treegen/internal/gitignore"
 )
@@ -22,6 +22,8 @@ type Node struct {
 	IsDir     bool
 	IsSymlink bool
 	Target    string
+	Size      int64
+	ModTime   time.Time
 	Err       error
 }
 
@@ -37,11 +39,23 @@ type Config struct {
 	Fence     bool
 	Format    Format
 	GitIgnore bool
+
+	// IgnoreFile holds gitignore-syntax patterns that are applied on top of GitIgnore.
+	IgnoreFile string
+	Include    *Matcher
+	NoHidden   bool
+
+	Sort      SortKey
+	MixedDirs bool
+	ASCII     bool
+	Size      bool
+	Summary   bool
 }
 
 type walker struct {
-	cfg Config
-	sem chan struct{}
+	cfg       Config
+	sem       chan struct{}
+	useIgnore bool
 }
 
 func Generate(cfg Config) (Result, error) {
@@ -72,8 +86,9 @@ func Generate(cfg Config) (Result, error) {
 	}
 
 	w := &walker{
-		cfg: cfg,
-		sem: make(chan struct{}, runtime.NumCPU()),
+		cfg:       cfg,
+		sem:       make(chan struct{}, runtime.NumCPU()),
+		useIgnore: cfg.GitIgnore || cfg.IgnoreFile != "",
 	}
 
 	ignores := gitignore.NewStack()
@@ -82,32 +97,30 @@ func Generate(cfg Config) (Result, error) {
 			return Result{}, err
 		}
 	}
+	if cfg.IgnoreFile != "" {
+		set, err := gitignore.ParseFile(cfg.IgnoreFile)
+		if err != nil {
+			return Result{}, fmt.Errorf("ignore file: %w", err)
+		}
+		ignores.Override(abs, set)
+	}
 
 	rootNode := w.build(abs, 0, ignores)
+	warnings := collectErrors(rootNode, rootName(abs))
+	if cfg.Include != nil {
+		prune(rootNode, cfg.Include)
+	}
+	finalize(rootNode, 0, cfg)
 
 	if cfg.Format != "" && cfg.Format != FormatText {
-		text, err := marshal(rootNode, cfg.Format)
+		text, err := marshal(rootNode, cfg)
 		if err != nil {
 			return Result{}, err
 		}
-		return Result{Text: text, Warnings: collectErrors(rootNode, rootName(abs))}, nil
+		return Result{Text: text, Warnings: warnings}, nil
 	}
 
-	var builder strings.Builder
-	if cfg.Fence {
-		builder.WriteString("```text\n")
-	}
-
-	builder.WriteString(rootName(abs) + "\n")
-	for i, child := range rootNode.Children {
-		render(&builder, child, "", i == len(rootNode.Children)-1)
-	}
-
-	if cfg.Fence {
-		builder.WriteString("```\n")
-	}
-
-	return Result{Text: builder.String(), Warnings: collectErrors(rootNode, rootName(abs))}, nil
+	return Result{Text: renderText(rootNode, rootName(abs), cfg), Warnings: warnings}, nil
 }
 
 func rootName(abs string) string {
@@ -128,6 +141,10 @@ func (w *walker) build(path string, level int, ignores *gitignore.Stack) *Node {
 		Name:      info.Name(),
 		IsSymlink: info.Mode()&os.ModeSymlink != 0,
 		IsDir:     info.IsDir(),
+		ModTime:   info.ModTime(),
+	}
+	if !node.IsDir {
+		node.Size = info.Size()
 	}
 
 	if node.IsSymlink {
@@ -142,7 +159,8 @@ func (w *walker) build(path string, level int, ignores *gitignore.Stack) *Node {
 		return node
 	}
 
-	if w.cfg.Depth > 0 && level >= w.cfg.Depth {
+	// Include has to see below the depth limit to know which directories hold a match.
+	if w.cfg.Include == nil && w.cfg.Depth > 0 && level >= w.cfg.Depth {
 		return node
 	}
 
@@ -173,9 +191,13 @@ func (w *walker) build(path string, level int, ignores *gitignore.Stack) *Node {
 			continue
 		}
 
+		if w.cfg.NoHidden && strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+
 		childPath := filepath.Join(path, entry.Name())
 
-		if w.cfg.GitIgnore && ignores.Ignored(childPath, entry.IsDir()) {
+		if w.useIgnore && ignores.Ignored(childPath, entry.IsDir()) {
 			continue
 		}
 
@@ -193,56 +215,8 @@ func (w *walker) build(path string, level int, ignores *gitignore.Stack) *Node {
 	}
 
 	wg.Wait()
-	sortNodes(node.Children)
 
 	return node
-}
-
-func sortNodes(nodes []*Node) {
-	sort.Slice(nodes, func(i, j int) bool {
-		a := nodes[i]
-		b := nodes[j]
-
-		aDir := a.IsDir && !a.IsSymlink
-		bDir := b.IsDir && !b.IsSymlink
-
-		if aDir != bDir {
-			return aDir
-		}
-
-		if strings.EqualFold(a.Name, b.Name) {
-			return a.Name < b.Name
-		}
-
-		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
-	})
-}
-
-func render(builder *strings.Builder, node *Node, prefix string, isLast bool) {
-	connector := "├── "
-	if isLast {
-		connector = "└── "
-	}
-
-	builder.WriteString(prefix + connector + node.Name)
-	if node.IsSymlink {
-		builder.WriteString(" -> " + node.Target)
-	}
-	if node.Err != nil {
-		builder.WriteString(" [unreadable]")
-	}
-	builder.WriteString("\n")
-
-	newPrefix := prefix
-	if isLast {
-		newPrefix += "    "
-	} else {
-		newPrefix += "│   "
-	}
-
-	for i, child := range node.Children {
-		render(builder, child, newPrefix, i == len(node.Children)-1)
-	}
 }
 
 func collectErrors(root *Node, rootLabel string) []error {
@@ -258,4 +232,37 @@ func collectErrors(root *Node, rootLabel string) []error {
 	}
 	walk(root, rootLabel)
 	return errs
+}
+
+// prune runs before finalize trims to the depth limit, which would otherwise
+// remove the matches that justify keeping a directory.
+func prune(node *Node, include *Matcher) {
+	kept := node.Children[:0]
+	for _, child := range node.Children {
+		if child.IsDir {
+			prune(child, include)
+			// An unreadable directory stays, since it may well hold a match.
+			if child.Err == nil && len(child.Children) == 0 {
+				continue
+			}
+		} else if !include.Match(child.Name) {
+			continue
+		}
+		kept = append(kept, child)
+	}
+	node.Children = kept
+}
+
+// finalize sizes and sorts only what the depth limit leaves visible.
+func finalize(node *Node, level int, cfg Config) {
+	if cfg.Depth > 0 && level >= cfg.Depth {
+		node.Children = nil
+	}
+
+	for _, child := range node.Children {
+		finalize(child, level+1, cfg)
+		node.Size += child.Size
+	}
+
+	sortNodes(node.Children, cfg.Sort, !cfg.MixedDirs)
 }
