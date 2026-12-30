@@ -4,6 +4,8 @@ set -eu
 BINARY="treegen"
 MODULE="github.com/callmegautam/treegen"
 DIST="dist"
+TAP_REPO="callmegautam/homebrew-tap"
+BUCKET_REPO="callmegautam/scoop-bucket"
 TARGETS="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64"
 
 VERSION=""
@@ -18,7 +20,8 @@ usage() {
 	echo "usage: ./release.sh vX.Y.Z [--publish]"
 	echo
 	echo "  Builds every release archive into ./${DIST} and writes checksums.txt."
-	echo "  --publish also creates the GitHub release and uploads them."
+	echo "  --publish also creates the GitHub release, uploads them, and updates"
+	echo "  the homebrew tap and scoop bucket."
 	exit 1
 }
 
@@ -49,6 +52,10 @@ command -v sha256sum >/dev/null 2>&1 || err "sha256sum is required"
 if [ "$PUBLISH" = "1" ]; then
 	command -v gh >/dev/null 2>&1 || err "gh is required to publish"
 	[ -z "$(git status --porcelain)" ] || err "working tree is dirty, commit before publishing"
+	# Checked up front so a release is never left without its packages.
+	for repo in "$TAP_REPO" "$BUCKET_REPO"; do
+		gh repo view "$repo" >/dev/null 2>&1 || err "${repo} is missing or not accessible"
+	done
 fi
 
 echo "Running tests..."
@@ -92,6 +99,8 @@ done
 
 (cd "$DIST" && sha256sum ./*.tar.gz ./*.zip | sed 's| \./| |' >checksums.txt)
 
+./packaging.sh "$VERSION"
+
 echo
 echo "Artifacts in ${DIST}:"
 ls -1 "$DIST"
@@ -104,4 +113,24 @@ fi
 
 echo
 echo "Creating GitHub release ${VERSION}..."
-gh release create "$VERSION" "${DIST}"/* --title "$VERSION" --generate-notes
+gh release create "$VERSION" "${DIST}"/*.tar.gz "${DIST}"/*.zip "${DIST}/checksums.txt" \
+	--title "$VERSION" --generate-notes
+
+push_package() {
+	_repo=$1
+	_file=$2
+	_path=$3
+	_clone=$(mktemp -d)
+
+	gh repo clone "$_repo" "$_clone" -- --quiet
+	mkdir -p "$(dirname "${_clone}/${_path}")"
+	cp "$_file" "${_clone}/${_path}"
+	git -C "$_clone" add "$_path"
+	git -C "$_clone" commit --quiet -m "chore: update treegen to ${VERSION}"
+	git -C "$_clone" push --quiet origin HEAD
+	rm -rf "$_clone"
+	echo "Updated ${_repo}."
+}
+
+push_package "$TAP_REPO" "${DIST}/packaging/treegen.rb" Formula/treegen.rb
+push_package "$BUCKET_REPO" "${DIST}/packaging/treegen.json" bucket/treegen.json
