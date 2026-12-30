@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -47,7 +48,6 @@ var (
 var rootCmd = &cobra.Command{
 	Use:           "treegen [path]",
 	Short:         "Generate folder tree and copy to clipboard",
-	Version:       version,
 	Args:          cobra.MaximumNArgs(1),
 	SilenceUsage:  true,
 	SilenceErrors: true,
@@ -161,6 +161,14 @@ func printWarnings(w io.Writer, warnings []error) {
 	}
 }
 
+// go install cannot set ldflags, but Go records the module version in the binary.
+func resolveVersion(linked string, info *debug.BuildInfo) string {
+	if linked != "dev" || info == nil || info.Main.Version == "" || info.Main.Version == "(devel)" {
+		return linked
+	}
+	return info.Main.Version
+}
+
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintf(os.Stderr, "treegen: %v\n", err)
@@ -169,6 +177,9 @@ func Execute() {
 }
 
 func init() {
+	info, _ := debug.ReadBuildInfo()
+	rootCmd.Version = resolveVersion(version, info)
+
 	rootCmd.Flags().IntVar(&depth, "depth", 0, "Limit folder depth (0 = unlimited)")
 	rootCmd.Flags().StringVar(&ignore, "ignore", "", "Comma-separated names or globs to ignore, in addition to the defaults")
 	rootCmd.Flags().StringVarP(&output, "output", "o", "", "Write the tree to a file instead of the clipboard")
