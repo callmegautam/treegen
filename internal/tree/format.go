@@ -37,15 +37,23 @@ type exported struct {
 	Name     string      `json:"name" yaml:"name"`
 	Type     string      `json:"type" yaml:"type"`
 	Target   string      `json:"target,omitempty" yaml:"target,omitempty"`
+	Size     *int64      `json:"size,omitempty" yaml:"size,omitempty"`
 	Error    string      `json:"error,omitempty" yaml:"error,omitempty"`
 	Children []*exported `json:"children,omitempty" yaml:"children,omitempty"`
+
+	Directories *int `json:"directories,omitempty" yaml:"directories,omitempty"`
+	Files       *int `json:"files,omitempty" yaml:"files,omitempty"`
 }
 
-func export(node *Node) *exported {
+func export(node *Node, withSize bool) *exported {
 	out := &exported{
 		Name:   node.Name,
 		Type:   "file",
 		Target: node.Target,
+	}
+
+	if withSize {
+		out.Size = &node.Size
 	}
 
 	switch {
@@ -60,16 +68,21 @@ func export(node *Node) *exported {
 	}
 
 	for _, child := range node.Children {
-		out.Children = append(out.Children, export(child))
+		out.Children = append(out.Children, export(child, withSize))
 	}
 
 	return out
 }
 
-func marshal(root *Node, format Format) (string, error) {
-	payload := export(root)
+func marshal(root *Node, cfg Config) (string, error) {
+	payload := export(root, cfg.Size)
 
-	switch format {
+	if cfg.Summary {
+		dirs, files := count(root)
+		payload.Directories, payload.Files = &dirs, &files
+	}
+
+	switch cfg.Format {
 	case FormatJSON:
 		data, err := json.MarshalIndent(payload, "", "  ")
 		if err != nil {
@@ -83,6 +96,6 @@ func marshal(root *Node, format Format) (string, error) {
 		}
 		return string(data), nil
 	default:
-		return "", fmt.Errorf("format %q is not a marshalled format", format)
+		return "", fmt.Errorf("format %q is not a marshalled format", cfg.Format)
 	}
 }

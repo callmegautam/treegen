@@ -53,6 +53,7 @@ if ($errors) { $errors }
 | `internal/scaffold/` | The reverse direction, parsing a tree and creating it on disk |
 | `internal/gitignore/` | A from-scratch `.gitignore` engine, differential-tested against git |
 | `internal/config/` | `.treegenrc` discovery and parsing |
+| `internal/inject/` | Finding and replacing the marked block for `--inject` |
 | `internal/clipboard/` | The one platform-specific corner |
 
 ## Commit messages

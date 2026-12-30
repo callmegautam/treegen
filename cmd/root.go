@@ -7,6 +7,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -14,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 
 	clipboardutil "github.com/callmegautam/treegen/internal/clipboard"
-	"github.com/callmegautam/treegen/internal/config"
 	"github.com/callmegautam/treegen/internal/tree"
 )
 
@@ -31,6 +31,17 @@ var (
 	useGitIgnore bool
 	configPath   string
 	noConfig     bool
+	ignoreFile   string
+	include      string
+	hidden       bool
+	noHidden     bool
+	sortKey      string
+	dirsFirst    bool
+	ascii        bool
+	showSize     bool
+	summary      bool
+	injectPath   string
+	check        bool
 )
 
 var rootCmd = &cobra.Command{
@@ -59,19 +70,53 @@ var rootCmd = &cobra.Command{
 			return err
 		}
 
+		parsedSort, err := tree.ParseSortKey(settings.sort)
+		if err != nil {
+			return err
+		}
+
 		matcher := tree.DefaultMatcher()
 		if settings.ignore != "" {
 			matcher.Add(strings.Split(settings.ignore, ",")...)
 		}
 
-		result, err := tree.Generate(tree.Config{
-			Root:      root,
-			Depth:     settings.depth,
-			Ignore:    matcher,
-			Fence:     settings.fence,
-			Format:    parsedFormat,
-			GitIgnore: settings.gitignore,
-		})
+		cfg := tree.Config{
+			Root:       root,
+			Depth:      settings.depth,
+			Ignore:     matcher,
+			Fence:      settings.fence,
+			Format:     parsedFormat,
+			GitIgnore:  settings.gitignore,
+			IgnoreFile: settings.ignoreFile,
+			NoHidden:   !settings.hidden,
+			Sort:       parsedSort,
+			MixedDirs:  !settings.dirsFirst,
+			ASCII:      settings.ascii,
+			Size:       settings.size,
+			Summary:    settings.summary,
+		}
+		if settings.include != "" {
+			cfg.Include = tree.NewMatcher(strings.Split(settings.include, ","))
+		}
+
+		if settings.check && settings.inject == "" {
+			return errors.New("--check needs --inject")
+		}
+		if settings.inject != "" {
+			if output != "" {
+				return errors.New("--inject and --output cannot be used together")
+			}
+			if parsedFormat != tree.FormatText {
+				return errors.New("--inject only works with the text format")
+			}
+			if parsedSort == tree.SortMTime {
+				return errors.New("--inject cannot sort by mtime, a fresh checkout changes every mtime")
+			}
+			cfg.Fence = true
+			return runInject(cmd.OutOrStdout(), cmd.ErrOrStderr(), settings.inject, settings.check, cfg)
+		}
+
+		result, err := tree.Generate(cfg)
 		if err != nil {
 			return err
 		}
@@ -83,9 +128,7 @@ var rootCmd = &cobra.Command{
 			fmt.Fprint(stdout, result.Text)
 		}
 
-		for _, warn := range result.Warnings {
-			fmt.Fprintf(stderr, "warning: %v\n", warn)
-		}
+		printWarnings(stderr, result.Warnings)
 
 		if output != "" {
 			if err := os.WriteFile(output, []byte(result.Text), 0o644); err != nil {
@@ -112,70 +155,10 @@ var rootCmd = &cobra.Command{
 	},
 }
 
-type settings struct {
-	depth     int
-	ignore    string
-	format    string
-	fence     bool
-	gitignore bool
-	clipboard bool
-}
-
-func resolve(cmd *cobra.Command, root string) (settings, error) {
-	s := settings{
-		depth:     depth,
-		ignore:    ignore,
-		format:    format,
-		fence:     fence,
-		gitignore: useGitIgnore,
-		clipboard: !noClipboard,
+func printWarnings(w io.Writer, warnings []error) {
+	for _, warn := range warnings {
+		fmt.Fprintf(w, "warning: %v\n", warn)
 	}
-
-	if noConfig {
-		return s, nil
-	}
-
-	var file *config.Config
-	var err error
-
-	if configPath != "" {
-		file, err = config.LoadFile(configPath)
-	} else {
-		file, err = config.Load(root)
-		if errors.Is(err, config.ErrNotFound) {
-			return s, nil
-		}
-	}
-	if err != nil {
-		return s, err
-	}
-
-	flags := cmd.Flags()
-
-	if file.Depth != nil && !flags.Changed("depth") {
-		s.depth = *file.Depth
-	}
-	if len(file.Ignore) > 0 {
-		merged := append([]string{}, file.Ignore...)
-		if s.ignore != "" {
-			merged = append(merged, s.ignore)
-		}
-		s.ignore = strings.Join(merged, ",")
-	}
-	if file.Format != nil && !flags.Changed("format") {
-		s.format = *file.Format
-	}
-	if file.Fence != nil && !flags.Changed("fence") {
-		s.fence = *file.Fence
-	}
-	if file.GitIgnore != nil && !flags.Changed("gitignore") {
-		s.gitignore = *file.GitIgnore
-	}
-	if file.Clipboard != nil && !flags.Changed("no-clipboard") {
-		s.clipboard = *file.Clipboard
-	}
-
-	return s, nil
 }
 
 func Execute() {
@@ -196,4 +179,16 @@ func init() {
 	rootCmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "Print only the tree, no status lines")
 	rootCmd.Flags().StringVar(&configPath, "config", "", "Path to a config file, overriding the search")
 	rootCmd.Flags().BoolVar(&noConfig, "no-config", false, "Ignore any config file")
+	rootCmd.Flags().StringVar(&ignoreFile, "ignore-file", "", "Read more ignore patterns, in gitignore syntax, from a file")
+	rootCmd.Flags().StringVar(&include, "include", "", "Comma-separated names or globs, show only matching files")
+	rootCmd.Flags().BoolVar(&hidden, "hidden", true, "Show dotfiles and dot directories")
+	rootCmd.Flags().BoolVar(&noHidden, "no-hidden", false, "Hide dotfiles and dot directories")
+	rootCmd.Flags().StringVar(&sortKey, "sort", "name", "Order entries by name, ext, mtime (newest first) or size (largest first)")
+	rootCmd.Flags().BoolVar(&dirsFirst, "dirs-first", true, "List directories before files")
+	rootCmd.Flags().BoolVar(&ascii, "ascii", false, "Draw the tree with plain ASCII characters")
+	rootCmd.Flags().BoolVar(&showSize, "size", false, "Show file sizes and directory totals")
+	rootCmd.Flags().BoolVar(&summary, "summary", false, "Add a count of directories and files")
+	rootCmd.Flags().StringVar(&injectPath, "inject", "", "Replace the tree between the treegen markers in a file")
+	rootCmd.Flags().BoolVar(&check, "check", false, "With --inject, write nothing and fail if the file is stale")
+	rootCmd.MarkFlagsMutuallyExclusive("hidden", "no-hidden")
 }

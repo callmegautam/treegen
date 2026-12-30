@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/spf13/pflag"
 )
 
 func run(t *testing.T, args ...string) (string, string, error) {
@@ -21,13 +23,20 @@ func run(t *testing.T, args ...string) (string, string, error) {
 	useGitIgnore = false
 	configPath = ""
 	noConfig = false
+	ignoreFile = ""
+	include = ""
+	hidden = true
+	noHidden = false
+	sortKey = "name"
+	dirsFirst = true
+	ascii = false
+	showSize = false
+	summary = false
+	injectPath = ""
+	check = false
 
 	rootCmd.SetArgs(nil)
-	for _, name := range []string{"depth", "ignore", "output", "format", "fence", "gitignore", "no-clipboard", "quiet", "config", "no-config"} {
-		if flag := rootCmd.Flags().Lookup(name); flag != nil {
-			flag.Changed = false
-		}
-	}
+	rootCmd.Flags().VisitAll(func(flag *pflag.Flag) { flag.Changed = false })
 
 	var stdout, stderr bytes.Buffer
 	rootCmd.SetOut(&stdout)
